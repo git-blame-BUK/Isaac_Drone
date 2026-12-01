@@ -1,3 +1,4 @@
+
 #!/usr/bin/env python3
 
 import math
@@ -129,7 +130,11 @@ class OffboardController(Node):
     def trajectory_cb(self, msg: Path):
         # cache new trajectory points
         if not msg.poses:
-            self.get_logger().warn("[WARN] received empty trajectory")
+            self.get_logger().warn("[WARN] received empty trajectory: init brake")
+            self.clear_traj
+            if self.phase == "following_trajectory":
+                self.phase = "brake"
+            self.publish_safe(False)
             return
         pts = []
         for pose_stamped in msg.poses:
@@ -183,6 +188,11 @@ class OffboardController(Node):
         msg.data = safe
         self.save_pub.publish(msg)
 
+
+    def clear_traj(self):
+        self.traj_index = 0
+        self.traj_points = []
+        self.traj_frane_id = None
 
 
     # === Not used in this demo, but kept for later ===
@@ -337,6 +347,8 @@ class OffboardController(Node):
                 self.get_logger().info("[PHASE] OFFBOARD detected -> starting")
                 self.publish_safe(False)
 
+#Taking off
+
         elif self.phase == "taking_off":
             # If OFFBOARD is lost, return to waiting
             if state.mode != "OFFBOARD":
@@ -362,6 +374,8 @@ class OffboardController(Node):
             else:
                 self.phase = "taking_off"
 
+#Holding Phase
+
         elif self.phase == "holding":
             self.publish_safe(True)
             # If OFFBOARD is lost, return to waiting
@@ -380,6 +394,8 @@ class OffboardController(Node):
                 self.get_logger().info(
                     "[PHASE] trajectory available -> switch to following_trajectory phase"
                 )
+                
+#Trajectory following phase
 
         elif self.phase == "following_trajectory":
             # If OFFBOARD is lost, return to waiting
@@ -399,14 +415,16 @@ class OffboardController(Node):
                 self.phase = "holding"
                 return
             if self.traj_index >= len(self.traj_points):
+                self.hold_point = self.traj_points[-1]
+                self.clear_traj()
+                self.phase = "holding"
                 self.get_logger().info(
                     "[PHASE] reached end of trajectory -> switch to landing phase"
                 )
-                self.phase = "holding"
                 return
             # target set
             target_point = self.traj_points[self.traj_index]
-            self.publish_position_setpoint(*target_point, update_hold=True)
+            self.publish_position_setpoint(*target_point, update_hold=False)
             # check if reached target point
             d = self.dist3(cur, target_point)
             if d < goal_tol:
@@ -419,20 +437,7 @@ class OffboardController(Node):
                     self.get_logger().info(
                         "[PHASE] reached final trajectory point -> switch to holding phase"
                     )
-
-        elif self.phase == "done":
-            # TODO impplement landing Method
-            if state.mode != "OFFBOARD":
-                self.get_logger().warn(
-                    "[PHASE] left OFFBOARD while done -> back to wait_offboard"
-                )
-                self.phase = "wait_offboard"
-                return
-            # Hold till landing command
-            hx, hy, hz = self.hold_point
-            self.publish_position_setpoint(hx, hy, hz, update_hold=False)
-            self.get_logger().info("[PHASE] in done phase, holding position")
-
+#implement Braking 
 
 def main(args=None):
     rclpy.init(args=args)
