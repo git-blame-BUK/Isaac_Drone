@@ -1,4 +1,3 @@
-
 #!/usr/bin/env python3
 
 import math
@@ -96,6 +95,9 @@ class OffboardController(Node):
         # Holding Point -> last commanded setpoint
         self.hold_point: tuple[float, float, float] | None = None
 
+        # brake point
+        self.brake_target = None
+        
         # Parameters
         self.declare_parameter("takeoff_altitude", 1.0)  # 100 cm hovering alt
         self.declare_parameter("goal_tolerance", 0.10)  # tolerance when goal reached
@@ -131,7 +133,7 @@ class OffboardController(Node):
         # cache new trajectory points
         if not msg.poses:
             self.get_logger().warn("[WARN] received empty trajectory: init brake")
-            self.clear_traj
+            self.clear_traj()
             if self.phase == "following_trajectory":
                 self.phase = "brake"
             self.publish_safe(False)
@@ -192,7 +194,8 @@ class OffboardController(Node):
     def clear_traj(self):
         self.traj_index = 0
         self.traj_points = []
-        self.traj_frane_id = None
+        self.trja_frame_id = None
+        print("[info] Trajectory reset")
 
 
     # === Not used in this demo, but kept for later ===
@@ -377,20 +380,20 @@ class OffboardController(Node):
 #Holding Phase
 
         elif self.phase == "holding":
-            self.publish_safe(True)
             # If OFFBOARD is lost, return to waiting
             if state.mode != "OFFBOARD":
                 self.get_logger().warn(
                     "[PHASE] left OFFBOARD while holding -> back to wait_offboard"
                 )
                 self.phase = "wait_offboard"
-                self.publish_save(False)
+                self.publish_safe(False)
                 return
-
+            self.publish_safe(True)
             hx, hy, hz = self.hold_point
             self.publish_position_setpoint(hx, hy, hz, update_hold=False)
             if self.traj_points:
                 self.phase = "following_trajectory"
+                self.publish_safe(False)
                 self.get_logger().info(
                     "[PHASE] trajectory available -> switch to following_trajectory phase"
                 )
@@ -436,9 +439,19 @@ class OffboardController(Node):
                 else:
                     self.get_logger().info(
                         "[PHASE] reached final trajectory point -> switch to holding phase"
+                        self.phase = "holding"
                     )
-#implement Braking 
-
+#Phase Brakeing
+        elif self.phase == "brake":
+            self.publish_safe(False)
+            if self.brake_target == None:
+                self.brake_target = cur
+            self.publish_position_setpoint(*self.brake_target, update_hold=False)
+            print("[PHASE] Brakeing switching to hold now")
+            self.hold_point = self.brake_target
+            self.brake_target = None
+            self.phase = "holding"
+            ## implement velocity brake check 
 def main(args=None):
     rclpy.init(args=args)
 

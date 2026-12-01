@@ -37,13 +37,6 @@ Depth Camera → State Estimation (VIO) + Point Cloud → Pathfinding
 12. Pathplanning succes with A*
 13. Pathplanning, and safestate based dynamic replanning are ready
 
-## Hardware Gallery
-
-### 3D Printed Frame
-
-<video src="https://github.com/user-attachments/assets/a0ec3edb-5fa1-4d56-b7c1-96a39f53448b" controls width="400">
-  Your browser does not support the video tag.
-</video>
 
 
 
