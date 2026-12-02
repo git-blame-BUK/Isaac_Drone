@@ -24,7 +24,7 @@ class OffboardController(Node):
     TODO : implement safety checks for altitude and position limits.
     TODO : implement smoother trajectory following (interpolation, velocity control).
     """
-
+    
     def __init__(self):
         super().__init__("offboard_controller")
 
@@ -69,8 +69,6 @@ class OffboardController(Node):
         )
 
         # === Service clients ===
-        # Arming service client (unused; arming is manual)
-        self.arming_client = self.create_client(CommandBool, "/mavros/cmd/arming")
 
         # Flight mode change service client (unused; mode set manually)
         self.set_mode_client = self.create_client(SetMode, "/mavros/set_mode")
@@ -80,6 +78,7 @@ class OffboardController(Node):
         self.current_pose: PoseStamped | None = None
         self.ref_pose: PoseStamped | None = None  # start pose (reference)
         self.yaw_cmd = None
+        self.yaw_target = None
 
         # Mode gate helpers
         self.last_mode = None
@@ -102,6 +101,9 @@ class OffboardController(Node):
         self.declare_parameter("takeoff_altitude", 1.0)  # 100 cm hovering alt
         self.declare_parameter("goal_tolerance", 0.10)  # tolerance when goal reached
         self.declare_parameter("min_setpoint_rate", 10.0)  # Hz
+        self.declare_parameter("yaw_rate", 15.0)
+        self.declare_parameter("yaw_tolerance", 5.0)
+
         # Simple sequence phases:
         # None -> wait_offboard -> taking_off ->holding -> following_trajecory -> holding
         self.phase: str | None = None
@@ -125,9 +127,7 @@ class OffboardController(Node):
         # yaw initialization
         if self.yaw_cmd is None:
             self.yaw_cmd = self.yaw_from_quat(msg.pose.orientation)
-            self.get_logger().info(
-                f"[INFO] yaw_cmd initialized to {self.yaw_cmd:.3f} rad"
-            )
+            self.yaw_target = yaw_cmd #keeping yaw prevents rotation
 
     def trajectory_cb(self, msg: Path):
         # cache new trajectory points
@@ -195,16 +195,7 @@ class OffboardController(Node):
         self.traj_index = 0
         self.traj_points = []
         self.trja_frame_id = None
-        print("[info] Trajectory reset")
-
-
-    # === Not used in this demo, but kept for later ===
-
-    def arm(self):
-        """
-        Arming is manual for safety 
-        """
-        raise NotImplementedError("arm() is not implemented for this demo.")
+        self.get_logger.info("[INFO] Trajectory Reset")
 
     # === Helper: publish one position setpoint ===
 
@@ -245,6 +236,13 @@ class OffboardController(Node):
         dz = a[2] - b[2]
         return math.sqrt(dx * dx + dy * dy + dz * dz)
 
+    @staticmethod
+    def angle_error(target, current):
+        return math.atan2(
+        math.sin(target - current),
+        math.cos(target - current)
+        )
+    
     # Math helpers: yaw/quaternion conversions ===
     def yaw_from_quat(self, q):
         # q has fields x,y,z,w
@@ -256,6 +254,24 @@ class OffboardController(Node):
         # roll=pitch=0, yaw about Z
         return (0.0, 0.0, math.sin(yaw * 0.5), math.cos(yaw * 0.5))  # x,y,z,w
 
+    def update_yaw(self):
+        if self.yaw_cmd is None or self.yaw_target is None:
+            return
+        rate = self.get_parameter("yaw_rate").value
+        max_step = math.radians(rate) * 0.05
+        error = self.angle_error(self.yaw_target, self.yaw_cmd)
+        step = max(-max_step, min(max_step, error))
+        self.yaw_cmd = self.angle_error(self.yaw_cmd + step, 0.0)
+
+    def yaw_reached(self):
+        current_yaw = self.yaw_from_quat(self.current_pose.pose.orientation)
+        tolerance = self.get_parameter("yaw_tolerance").value
+        error = abs(self.angle_error(self.yaw_target, current_yaw))
+        return error <= tolerance
+
+
+
+    
     # === Main periodic update loop ===
 
     def update(self):
@@ -417,6 +433,7 @@ class OffboardController(Node):
                 )
                 self.phase = "holding"
                 return
+
             if self.traj_index >= len(self.traj_points):
                 self.hold_point = self.traj_points[-1]
                 self.clear_traj()
@@ -428,6 +445,7 @@ class OffboardController(Node):
             # target set
             target_point = self.traj_points[self.traj_index]
             self.publish_position_setpoint(*target_point, update_hold=False)
+            self.update_hold()
             # check if reached target point
             d = self.dist3(cur, target_point)
             if d < goal_tol:
@@ -447,11 +465,20 @@ class OffboardController(Node):
             if self.brake_target == None:
                 self.brake_target = cur
             self.publish_position_setpoint(*self.brake_target, update_hold=False)
-            print("[PHASE] Brakeing switching to hold now")
             self.hold_point = self.brake_target
             self.brake_target = None
             self.phase = "holding"
-            ## implement velocity brake check 
+            self.get_logger.info("[PHASE] stop requested switching to hold")
+            ## implement velocity brake check
+            
+#Phase observe
+        elif self.phase == "observe":
+            self.publish_safe(False)
+            self.publish_position_setpoint(*self.hold_point, update_hold(False))
+            if self.yaw_reached():
+                self.phase = "holding"
+                self.get_logger.info("[PHASE] Observation complete swtiching to hold")
+                
 def main(args=None):
     rclpy.init(args=args)
 
