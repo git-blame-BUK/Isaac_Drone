@@ -10,7 +10,7 @@ from nav_msgs.msg import Path
 from rclpy.duration import Duration
 from rclpy.node import Node
 from rclpy.qos import QoSHistoryPolicy, QoSProfile, QoSReliabilityPolicy
-from std_msgs.msg import Bool
+from std_msgs.msg import Bool, Float64
 
 class OffboardController(Node):
     """
@@ -48,6 +48,13 @@ class OffboardController(Node):
             qos_pose,
         )
 
+        self.target_yaw_sub = self.create_subscription(
+            Float64,
+            "/uav/target_yaw",
+            self.target_yaw_cb,
+            10
+            )
+            
         # Planned path from the planner
         self.traj_sub = self.create_subscription(
             Path,
@@ -129,6 +136,9 @@ class OffboardController(Node):
             self.yaw_cmd = self.yaw_from_quat(msg.pose.orientation)
             self.yaw_target = yaw_cmd #keeping yaw prevents rotation
 
+    def target_yaw_cb(self, msg: Float64):
+        if self.yaw_target is None:
+            self.yaw_target = msg
     def trajectory_cb(self, msg: Path):
         # cache new trajectory points
         if not msg.poses:
@@ -228,6 +238,23 @@ class OffboardController(Node):
         if update_hold:
             self.hold_point = (x, y, z)
 
+    
+    def update_yaw(self):
+        if self.yaw_cmd is None or self.yaw_target is None:
+            return
+        rate = self.get_parameter("yaw_rate").value
+        max_step = math.radians(rate) * 0.05
+        error = self.angle_error(self.yaw_target, self.yaw_cmd)
+        step = max(-max_step, min(max_step, error))
+        self.yaw_cmd = self.angle_error(self.yaw_cmd + step, 0.0)
+
+    def yaw_reached(self):
+        current_yaw = self.yaw_from_quat(self.current_pose.pose.orientation)
+        tolerance = self.get_parameter("yaw_tolerance").value
+        error = abs(self.angle_error(self.yaw_target, current_yaw))
+        return error <= tolerance
+
+    
     # Math helper: 3D distance
     @staticmethod
     def dist3(a: tuple[float, float, float], b: tuple[float, float, float]) -> float:
@@ -253,21 +280,6 @@ class OffboardController(Node):
     def quat_from_yaw(self, yaw):
         # roll=pitch=0, yaw about Z
         return (0.0, 0.0, math.sin(yaw * 0.5), math.cos(yaw * 0.5))  # x,y,z,w
-
-    def update_yaw(self):
-        if self.yaw_cmd is None or self.yaw_target is None:
-            return
-        rate = self.get_parameter("yaw_rate").value
-        max_step = math.radians(rate) * 0.05
-        error = self.angle_error(self.yaw_target, self.yaw_cmd)
-        step = max(-max_step, min(max_step, error))
-        self.yaw_cmd = self.angle_error(self.yaw_cmd + step, 0.0)
-
-    def yaw_reached(self):
-        current_yaw = self.yaw_from_quat(self.current_pose.pose.orientation)
-        tolerance = self.get_parameter("yaw_tolerance").value
-        error = abs(self.angle_error(self.yaw_target, current_yaw))
-        return error <= tolerance
 
 
 
