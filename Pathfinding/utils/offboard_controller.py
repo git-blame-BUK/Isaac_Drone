@@ -10,7 +10,7 @@ from nav_msgs.msg import Path
 from rclpy.duration import Duration
 from rclpy.node import Node
 from rclpy.qos import QoSHistoryPolicy, QoSProfile, QoSReliabilityPolicy
-from std_msgs.msg import Bool, Float64
+from std_msgs.msg import Bool, Float64, UInt32
 
 class OffboardController(Node):
     """
@@ -75,6 +75,13 @@ class OffboardController(Node):
             10
         )
 
+        #traj index publisher. To track progress of trajectorys
+        self.traj_index_pub = self.create_publisher(
+            UInt32,
+            "/uav/traj_index",
+            10
+        )
+        
         # === Service clients ===
 
         # Flight mode change service client (unused; mode set manually)
@@ -139,6 +146,7 @@ class OffboardController(Node):
     def target_yaw_cb(self, msg: Float64):
         if self.yaw_target is None:
             self.yaw_target = msg
+            
     def trajectory_cb(self, msg: Path):
         # cache new trajectory points
         if not msg.poses:
@@ -199,6 +207,11 @@ class OffboardController(Node):
         msg = Bool()
         msg.data = safe
         self.save_pub.publish(msg)
+
+    def publish_trajectory_index(self):
+        msg = UInt32
+        msg.data = self.traj_index
+        self.traj_index_pub.publish(msg)
 
 
     def clear_traj(self):
@@ -471,6 +484,7 @@ class OffboardController(Node):
                         "[PHASE] reached final trajectory point -> switch to holding phase"
                         self.phase = "holding"
                     )
+            self.publish_trajectory_index()
 #Phase Brakeing
         elif self.phase == "brake":
             self.publish_safe(False)
