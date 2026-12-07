@@ -169,6 +169,25 @@ class Uav3DTrajectoryPlannerNode(Node):
 
         return voxel_grid, cost_grid
 
+    def get_local_aabb(self, start, goal):
+
+        xy = self.get_parameter("bbox_xy_margin").value
+        z = self.get_parameter("bbox_z_margin").value
+
+        aabb_min = (
+            min(start[0], goal[0]) - xy,
+            min(start[1], goal[1]) - xy,
+            min(start[2], goal[2]) - z
+        )
+
+        aabb_max = (
+            max(start[0], goal[0]) + xy,
+            max(start[1], goal[1]) + xy,
+            max(start[2], goal[2]) + z
+        )
+
+        return aabb_min, aabb_max
+
     def plan_and_publish_trajectory(self) -> None:
         """
         Complete planning pipeline:
@@ -205,25 +224,18 @@ class Uav3DTrajectoryPlannerNode(Node):
             global_goal,
             horizon
         )
-
-        bbox_xy_margin = float(self.get_parameter("bbox_xy_margin").value)
-        bbox_z_margin = float(self.get_parameter("bbox_z_margin").value)
-
-        # 1) Compute local bounding box (AABB) around start & goal
-        min_x = min(start_position.x, local_goal[0]) - bbox_xy_margin
-        max_x = max(start_position.x, local_goal[0]) + bbox_xy_margin
-        min_y = min(start_position.y, local_goal[1]) - bbox_xy_margin
-        max_y = max(start_position.y, local_goal[1]) + bbox_xy_margin
-        min_z = min(start_position.z, local_goal[2]) - bbox_z_margin
-        max_z = max(start_position.z, local_goal[2]) + bbox_z_margin
-
+        # 1) generate local bounding box 
+        aabb_min, aabb_max = self.get_local_aabb(
+            start_world,
+            local_goal
+        )
         # 2) generate map 
         result = self.generate_map(
-            aabb_min=(min_x, min_y, min_z),
-            aabb_max=(max_x, max_y, max_z)
+            aabb_min=aabb_min,
+            aabb_max=aabb_max
         )
 
-        if result is None:
+        if result  is None:
             return
 
         voxel_grid, cost_grid = result
