@@ -142,6 +142,30 @@ class Uav3DTrajectoryPlannerNode(Node):
     # Main planning pipeline
     # ------------------------------------------------------------------
 
+    def generate_map(self, aabb_min, aabb_max):
+
+        result = self.query_esdf_for_aabb(
+            aabb_min=aabb_min,
+            aabb_max=aabb_max
+        )
+
+        if result is None:
+            return None
+
+        esdf_grid, voxel_grid_info = result
+
+        cost_grid = esdf_to_cost_grid(
+            esdf_grid,
+            safety_radius=self.get_parameter("safety_radius").value,
+            inflation_radius=self.get_parameter("inflation_radius").value,
+            free_cost=self.get_parameter("free_cost").value,
+            max_cost=self.get_parameter("max_cost").value
+        )
+
+        voxel_grid = VoxelGrid(voxel_grid_info)
+
+        return voxel_grid, cost_grid
+
     def plan_and_publish_trajectory(self) -> None:
         """
         Complete planning pipeline:
@@ -161,11 +185,6 @@ class Uav3DTrajectoryPlannerNode(Node):
 
         bbox_xy_margin = float(self.get_parameter("bbox_xy_margin").value)
         bbox_z_margin = float(self.get_parameter("bbox_z_margin").value)
-        voxel_size = float(self.get_parameter("voxel_size").value)
-        safety_radius = float(self.get_parameter("safety_radius").value)
-        inflation_radius = float(self.get_parameter("inflation_radius").value)
-        free_cost = float(self.get_parameter("free_cost").value)
-        max_cost = float(self.get_parameter("max_cost").value)
 
         # 1) Compute local bounding box (AABB) around start & goal
         min_x = min(start_position.x, goal_position.x) - bbox_xy_margin
@@ -175,39 +194,18 @@ class Uav3DTrajectoryPlannerNode(Node):
         min_z = min(start_position.z, goal_position.z) - bbox_z_margin
         max_z = max(start_position.z, goal_position.z) + bbox_z_margin
 
-        # 2) Request ESDF from nvblox inside this AABB
-        esdf_query_result = self.query_esdf_for_aabb(
+        # 2) generate map 
+        result = self.generate_map(
             aabb_min=(min_x, min_y, min_z),
-            aabb_max=(max_x, max_y, max_z),
-            voxel_size=voxel_size,
+            aabb_max=(max_x, max_y, max_z)
         )
 
-        if esdf_query_result is None:
-            self.get_logger().warn("ESDF service returned no data. Planning aborted.")
+        if result is None:
             return
 
-        esdf_grid, voxel_grid_info = esdf_query_result  # esdf_grid: shape (Z, Y, X)
+        voxel_grid, cost_grid = result
 
-        # --- DEBUG 1: ESDF sanity ---
-        self.get_logger().info(f"Grid sizes: x={voxel_grid_info.size_x}, y={voxel_grid_info.size_y}, z={voxel_grid_info.size_z}")
-        self.get_logger().info(
-            f"ESDF stats: min={float(np.min(esdf_grid)):.3f}, max={float(np.max(esdf_grid)):.3f}, "
-            f"mean={float(np.mean(esdf_grid)):.3f}"
-        )
-        unknown = int(np.sum(esdf_grid <= -999.0))
-        self.get_logger().info(f"Unknown(-1000) cells: {unknown} / {esdf_grid.size}")
-
-        # 3) Convert ESDF to cost grid (safe distance + inflation costs)
-        cost_grid = esdf_to_cost_grid(
-            esdf_grid,
-            safety_radius=safety_radius,
-            inflation_radius=inflation_radius,
-            free_cost=free_cost,
-            max_cost=max_cost,
-        )
-
-        # 4) Run 3D A* planner on the cost grid
-        voxel_grid = VoxelGrid(voxel_grid_info)
+        # 3) run Astar
         planner = AStar3DPlanner(voxel_grid, cost_grid)
 
         start_world = (start_position.x, start_position.y, start_position.z)
@@ -222,7 +220,7 @@ class Uav3DTrajectoryPlannerNode(Node):
             self.get_logger().warn("No 3D path found.")
             return
 
-        # 5) Convert the path into a nav_msgs/Path and publish
+        # 4) Convert the path into a nav_msgs/Path and publish
         path_message = self.create_path_message(path_world_points,
                                                 self.current_pose.header.frame_id)
         self.trajectory_publisher.publish(path_message)
