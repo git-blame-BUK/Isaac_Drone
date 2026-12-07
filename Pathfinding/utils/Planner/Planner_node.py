@@ -26,6 +26,7 @@ from Planner_core import (
     VoxelGrid,
     esdf_to_cost_grid,
     AStar3DPlanner,
+    get_local_goal,
 )
 
 
@@ -78,7 +79,7 @@ class Uav3DTrajectoryPlannerNode(Node):
         self.traj_index_subscription = self.create_subscription(
             UInt32,
             "/uav/traj_index",
-            traj_index_cb,
+            self.traj_index_cb,
             10
         )
         # --- Publisher: planned trajectory ---
@@ -107,6 +108,8 @@ class Uav3DTrajectoryPlannerNode(Node):
         self.declare_parameter("voxel_size", 0.2)
         #timeout for esdf service call
         self.declare_parameter("esdf_timeout_sec", 2.0)
+        #local map horizon
+        self.declare_parameter("planning_horizon", 2.0)
 
         # ESDF -> cost conversion
         self.declare_parameter("safety_radius", 0.2)           # min allowed distance to obstacles
@@ -128,7 +131,7 @@ class Uav3DTrajectoryPlannerNode(Node):
         self.current_pose = msg
 
     def traj_index_cb(self, msg: UInt32):
-        self.traj_index = msg.data()
+        self.traj_index = msg.data
         
     def goal_pose_callback(self, msg: PoseStamped) -> None:
         """
@@ -183,16 +186,36 @@ class Uav3DTrajectoryPlannerNode(Node):
         start_position = self.current_pose.pose.position
         goal_position = self.current_goal.pose.position
 
+        start_world = (
+            start_position.x,
+            start_position.y,
+            start_position.z
+        )
+
+        global_goal = (
+            goal_position.x,
+            goal_position.y,
+            goal_position.z
+        )
+
+        horizon = self.get_parameter("planning_horizon").value
+
+        local_goal = get_local_goal(
+            start_world,
+            global_goal,
+            horizon
+        )
+
         bbox_xy_margin = float(self.get_parameter("bbox_xy_margin").value)
         bbox_z_margin = float(self.get_parameter("bbox_z_margin").value)
 
         # 1) Compute local bounding box (AABB) around start & goal
-        min_x = min(start_position.x, goal_position.x) - bbox_xy_margin
-        max_x = max(start_position.x, goal_position.x) + bbox_xy_margin
-        min_y = min(start_position.y, goal_position.y) - bbox_xy_margin
-        max_y = max(start_position.y, goal_position.y) + bbox_xy_margin
-        min_z = min(start_position.z, goal_position.z) - bbox_z_margin
-        max_z = max(start_position.z, goal_position.z) + bbox_z_margin
+        min_x = min(start_position.x, local_goal[0]) - bbox_xy_margin
+        max_x = max(start_position.x, local_goal[0]) + bbox_xy_margin
+        min_y = min(start_position.y, local_goal[1]) - bbox_xy_margin
+        max_y = max(start_position.y, local_goal[1]) + bbox_xy_margin
+        min_z = min(start_position.z, local_goal[2]) - bbox_z_margin
+        max_z = max(start_position.z, local_goal[2]) + bbox_z_margin
 
         # 2) generate map 
         result = self.generate_map(
@@ -208,12 +231,9 @@ class Uav3DTrajectoryPlannerNode(Node):
         # 3) run Astar
         planner = AStar3DPlanner(voxel_grid, cost_grid)
 
-        start_world = (start_position.x, start_position.y, start_position.z)
-        goal_world = (goal_position.x, goal_position.y, goal_position.z)
-
-        path_world_points: List[Tuple[float, float, float]] = planner.plan_path(
+        path_world_points = planner.plan_path(
             start_world,
-            goal_world,
+            local_goal
         )
 
         if not path_world_points:

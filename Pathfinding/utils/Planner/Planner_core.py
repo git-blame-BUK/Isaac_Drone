@@ -124,7 +124,21 @@ def esdf_to_cost_grid(
 
     return cost_grid
 
+# Local goal calc
+def get_local_goal(start, goal, horizon):
 
+    start = np.asarray(start, dtype=float)
+    goal = np.asarray(goal, dtype=float)
+
+    direction = goal - start
+    distance = np.linalg.norm(direction)
+
+    if distance <= horizon:
+        return tuple(goal)
+
+    local_goal = start + direction / distance * horizon
+
+    return tuple(local_goal)
 
 # =======================
 # 3D A* planner
