@@ -10,7 +10,7 @@ from rclpy.qos import qos_profile_sensor_data
 from rclpy.callback_groups import ReentrantCallbackGroup
 from rclpy.executors import MultiThreadedExecutor
 
-
+from std_msgs.msg import UInt32
 import numpy as np
 import rclpy
 from rclpy.node import Node
@@ -75,6 +75,12 @@ class Uav3DTrajectoryPlannerNode(Node):
             10,
         )
 
+        self.traj_index_subscription = self.create_subscription(
+            UInt32,
+            "/uav/traj_index",
+            traj_index_cb,
+            10
+        )
         # --- Publisher: planned trajectory ---
 
         self.trajectory_publisher = self.create_publisher(
@@ -109,7 +115,8 @@ class Uav3DTrajectoryPlannerNode(Node):
         self.declare_parameter("max_cost", 5.0)                # cost near safety boundary
 
         self.get_logger().info("Uav3DTrajectoryPlannerNode started.")
-
+        self.traj_index = 0
+        
     # ------------------------------------------------------------------
     # Callbacks
     # ------------------------------------------------------------------
@@ -120,6 +127,9 @@ class Uav3DTrajectoryPlannerNode(Node):
         """
         self.current_pose = msg
 
+    def traj_index_cb(self, msg: UInt32):
+        self.traj_index = msg.data()
+        
     def goal_pose_callback(self, msg: PoseStamped) -> None:
         """
         Store the latest goal pose and trigger planning.
